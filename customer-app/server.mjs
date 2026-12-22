@@ -1,0 +1,39 @@
+import http from 'node:http';
+import crypto from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+const port=Number(process.env.PORT||8080), key=process.env.RAZORPAY_TEST_KEY_ID||'', secret=process.env.RAZORPAY_TEST_KEY_SECRET||'';
+const gateway=key.startsWith('rzp_test_')&&!!secret;
+const twAccount=process.env.TWILIO_ACCOUNT_SID||'', twKey=process.env.TWILIO_API_KEY||'', twSecret=process.env.TWILIO_API_SECRET||'', twService=process.env.TWILIO_VERIFY_SERVICE_SID||'';
+const allowed=new Set((process.env.VERIFY_ALLOWED_CONTACTS||'').split(',').map(x=>x.trim()).filter(Boolean));
+const verifyEnabled=!!(twAccount&&twKey&&twSecret&&/^VA[0-9a-f]{32}$/i.test(twService)&&allowed.size);
+const db=new Map(), sessions=new Map(), challenges=new Map(), limits=new Map();
+const prices={restaurant:[180,150,270,310,120,160],shop:[899,149,1299,399,749,549]}, stocks={restaurant:[12,12,8,8,20,20],shop:[7,25,6,15,10,12]};
+export function amountFor({brand,cart,mode,promo}){if(!Object.hasOwn(prices,brand)||typeof cart!=='object'||!cart||Array.isArray(cart)||!Object.keys(cart).length||Object.keys(cart).length>6)throw Error('Invalid basket');const modes=brand==='restaurant'?['Pickup','Delivery','Dine-in']:['Pickup','Delivery'];if(!modes.includes(mode)||!['','DIRECT10'].includes(promo))throw Error('Invalid fulfillment or discount');let subtotal=0;for(const [i,n] of Object.entries(cart)){if(!/^[0-5]$/.test(i)||!Number.isInteger(n)||n<1||n>stocks[brand][i])throw Error('Invalid quantity');subtotal+=prices[brand][i]*n}const discount=promo==='DIRECT10'?Math.min(100,Math.round(subtotal*.1)):0,fee=mode==='Delivery'&&subtotal<(brand==='restaurant'?700:1500)?(brand==='restaurant'?45:65):0;return (subtotal-discount+fee)*100}
+export function validSignature(orderId,paymentId,signature,signingSecret){if(!/^order_[A-Za-z0-9]+$/.test(orderId)||!/^pay_[A-Za-z0-9]+$/.test(paymentId)||! /^[a-f0-9]{64}$/i.test(signature))return false;const expected=crypto.createHmac('sha256',signingSecret).update(orderId+'|'+paymentId).digest();return crypto.timingSafeEqual(expected,Buffer.from(signature,'hex'))}
+const json=(res,status,payload,headers={})=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers});res.end(JSON.stringify(payload))};
+async function body(req){let chunks=[],n=0;for await(const chunk of req){n+=chunk.length;if(n>16000)throw Error('Request too large');chunks.push(chunk)}return JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}')}
+const auth=(u,p)=>'Basic '+Buffer.from(u+':'+p).toString('base64');
+async function external(url,authorization,opts={}){const r=await fetch(url,{...opts,headers:{Authorization:authorization,...opts.headers},signal:AbortSignal.timeout(12000)});const data=await r.json();if(!r.ok)throw Error('Provider rejected request');return data}
+const raz=(path,opts)=>external('https://api.razorpay.com/v1/'+path,auth(key,secret),opts);
+const twilio=(path,fields)=>external('https://verify.twilio.com/v2/Services/'+twService+'/'+path,auth(twKey,twSecret),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});
+function limited(k,max,period){const now=Date.now(),a=(limits.get(k)||[]).filter(t=>now-t<period);if(a.length>=max)return true;limits.set(k,[...a,now]);return false}
+const token=()=>crypto.randomBytes(32).toString('hex'), cookie=req=>String(req.headers.cookie||'').match(/(?:^|;\s*)demo_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+const active=req=>{const t=cookie(req);return t&&sessions.get(t)>Date.now()};
+const index=await readFile(new URL('./index.html',import.meta.url));
+export const server=http.createServer(async(req,res)=>{try{const path=new URL(req.url,'http://localhost').pathname;
+if(req.method==='GET'&&path==='/') {res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Cache-Control':'no-store'});return res.end(index)}
+if(req.method==='GET'&&path==='/api/config')return json(res,200,{razorpayTest:gateway,verifyProvider:verifyEnabled,providerVerified:!!active(req)});
+if(req.method!=='POST')return json(res,404,{error:'Not found'});
+const origin=req.headers.origin;if(origin&&origin!=='http://127.0.0.1:'+port&&origin!=='http://localhost:'+port)return json(res,403,{error:'Invalid origin'});
+if(limited('global',100,60000))return json(res,429,{error:'Slow down'});
+const data=await body(req);
+if(path==='/api/order'){if(!gateway)return json(res,503,{error:'Razorpay test credentials not configured'});if(limited('orders',10,60000))return json(res,429,{error:'Try later'});const amount=amountFor(data);const order=await raz('orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({amount,currency:'INR',receipt:'demo_'+crypto.randomBytes(9).toString('hex')})});db.set(order.id,{amount,expires:Date.now()+30*60*1000,paid:false});return json(res,200,{id:order.id,amount,key})}
+if(path==='/api/verify'){if(!gateway)return json(res,503,{error:'Gateway disabled'});const {razorpay_order_id:o,razorpay_payment_id:p,razorpay_signature:s}=data,record=db.get(o);if(!record||record.expires<Date.now()||!validSignature(o,p,s||'',secret))return json(res,400,{error:'Unverified order or signature'});if(record.paid)return json(res,409,{error:'Order already verified'});const payment=await raz('payments/'+encodeURIComponent(p));if(payment.order_id!==o||payment.amount!==record.amount||payment.currency!=='INR'||payment.status!=='captured')return json(res,409,{error:'Payment not captured or amount mismatch'});record.paid=true;return json(res,200,{verified:true,paymentId:p})}
+if(path==='/api/send-code'){if(!verifyEnabled)return json(res,503,{error:'Verification service not configured'});const to=String(data.to||'').trim(),channel=data.channel;if(!allowed.has(to)||!['sms','email'].includes(channel)||(channel==='sms'?!/^\+[1-9]\d{7,14}$/.test(to):!/^\S+@\S+\.\S+$/.test(to)))return json(res,400,{error:'Use an approved test contact and valid channel'});if(limited('otp:'+to,2,300000)||limited('otp-global',8,300000))return json(res,429,{error:'Wait before requesting another code'});await twilio('Verifications',{To:to,Channel:channel});const id=token();challenges.set(id,{to,expires:Date.now()+300000,tries:0});return json(res,200,{challenge:id})}
+if(path==='/api/check-code'){if(!verifyEnabled)return json(res,503,{error:'Verification disabled'});const c=challenges.get(data.challenge);if(!c||c.expires<Date.now()||c.tries>=5||!/^\d{4,10}$/.test(String(data.code)))return json(res,400,{error:'Invalid or expired challenge'});c.tries++;const checked=await twilio('VerificationCheck',{To:c.to,Code:String(data.code)});if(checked.status!=='approved')return json(res,400,{error:'Code not approved'});challenges.delete(data.challenge);const t=token();sessions.set(t,Date.now()+60*60*1000);return json(res,200,{verified:true},{'Set-Cookie':'demo_session='+t+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600'})}
+if(path==='/api/logout'){sessions.delete(cookie(req));return json(res,200,{ok:true},{'Set-Cookie':'demo_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'})}
+return json(res,404,{error:'Not found'});
+}catch(error){return json(res,400,{error:'Request could not be completed. Check inputs or provider configuration.'})}});
+setInterval(()=>{const now=Date.now();for(const [k,v] of db)if(v.expires<now)db.delete(k);for(const [k,v] of challenges)if(v.expires<now)challenges.delete(k);for(const [k,v] of sessions)if(v<now)sessions.delete(k);for(const [k,v] of limits)if(v.every(t=>now-t>300000))limits.delete(k)},60000).unref();
+if(process.argv[1]===fileURLToPath(import.meta.url))server.listen(port,'127.0.0.1',()=>console.log('Local prototype: http://127.0.0.1:'+port+' | Razorpay TEST '+(gateway?'enabled':'disabled')+' | Verification '+(verifyEnabled?'enabled':'disabled')));
