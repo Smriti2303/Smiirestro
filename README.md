@@ -7,6 +7,7 @@
 A restaurant prototype designed for direct ordering: browse an illustrative menu, filter by listed ingredients, choose pickup, dine-in or delivery, plan meals for a group within a budget, and show an approximate per-person cost.
 
 - Distinct, mobile-first storefront with images, separate views, smooth transitions, reduced-motion support, and opt-in feedback sounds.
+- Local sample table reservations with group size, date/time, duplicate-slot prevention and cancellation; shareable meal-plan downloads and selected fulfillment-time receipts.
 - Product details, search, stock limits per basket, favourites and up to three-item comparisons.
 - Guest checkout, up-front totals, demo promo code DIRECT10, payment success/failure recovery, sample receipt downloads, order history, status progression and reordering.
 - Clearly labelled sample email/phone-code verification. The public demo does not collect contact details, submit real orders or move money.
