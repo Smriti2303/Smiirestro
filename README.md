@@ -1,3 +1,51 @@
+# Smiirestro — direct restaurant experience
+
+[**Open customer experience**](https://smriti2303.github.io/smriti-portfolio/demos/customer/index.html?brand=restaurant) · [Live customer journey tests](https://smriti2303.github.io/smriti-portfolio/qa/customer.html) · [Original technical workbench](https://smriti2303.github.io/smriti-portfolio/demos/lab/?project=restaurant)
+
+## Customer-facing application
+
+A restaurant prototype designed for direct ordering: browse an illustrative menu, filter by listed ingredients, choose pickup, dine-in or delivery, plan meals for a group within a budget, and show an approximate per-person cost.
+
+- Distinct, mobile-first storefront with images, separate views, smooth transitions, reduced-motion support, and opt-in feedback sounds.
+- Product details, search, stock limits per basket, favourites and up to three-item comparisons.
+- Guest checkout, up-front totals, demo promo code DIRECT10, payment success/failure recovery, sample receipt downloads, order history, status progression and reordering.
+- Clearly labelled sample email/phone-code verification. The public demo does not collect contact details, submit real orders or move money.
+- Browser-local persistence; reset removes only the synthetic demo state.
+
+## Reproduce live tests
+
+The two storefronts passed nine checked journey stages at each of 320, 390 and 1366 CSS pixels in Chrome on 22 December 2026. [Run the six storefront/viewport scenarios yourself](https://smriti2303.github.io/smriti-portfolio/qa/customer.html). The tests use fictional data; they are not evidence of successful payment-provider transactions, a real restaurant, shipping, or physical-device testing.
+
+## Run the local customer application
+
+Requires Node.js 20 or newer. From the repository root:
+
+```bash
+cd customer-app
+node --test test.mjs
+node server.mjs
+````
+
+Open http://127.0.0.1:8080/ (default brand: restaurant). No third-party dependencies. All five backend unit tests pass with credentials unset, including amount calculation, quantity validation, signature tamper detection and disabled integrations.
+
+## Optional provider integrations (local, deliberate test only)
+
+The server binds to loopback and enables credentials only from environment variables. Never commit secrets or share them in chat.
+
+| Environment variables | Purpose |
+| --- | --- |
+| RAZORPAY_TEST_KEY_ID, RAZORPAY_TEST_KEY_SECRET | Razorpay **test** checkout; key ID must begin with rzp_test_. Server computes price and verifies HMAC, captured amount, currency and order ID before returning verified. Live keys are not enabled. |
+| TWILIO_ACCOUNT_SID, TWILIO_API_KEY, TWILIO_API_SECRET, TWILIO_VERIFY_SERVICE_SID | Optional Twilio Verify email/SMS test endpoint. Configure appropriate service channels before use. |
+| VERIFY_ALLOWED_CONTACTS | Comma-separated, owner-approved test recipients. The local server refuses all other contacts and limits requests. Sending provider messages can incur charges. |
+
+The public static app uses simulated payment and an intentionally visible demo code. The local optional adapters are not end-to-end tested against external providers because no approved credentials or test recipients were provided. The provider session is short-lived, in memory, and local only. Production deployment requires a persistent database, inventory and order transaction handling, real menu/product data, secure HTTPS/session architecture, provider merchant onboarding, webhook reconciliation and refunds, privacy notice and operational testing. This is not a production commerce backend.
+
+Provider docs: [Razorpay Standard Checkout](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps) · [Twilio Verify](https://www.twilio.com/docs/verify/api/verification).
+
+---
+
+## Original workbench and implementation
+
 # Restaurant order studio
 
 [**Launch interactive workbench**](https://smriti2303.github.io/smriti-portfolio/demos/lab/?project=restaurant) · [Original code](https://github.com/Smriti2303/Smiirestro/tree/main) · [Portfolio](https://smriti2303.github.io/smriti-portfolio/)
